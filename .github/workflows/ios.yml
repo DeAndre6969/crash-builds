@@ -1,0 +1,41 @@
+# Builds the iPhone app (an unsigned .ipa, for SideStore / AltStore) from the Xcode project Unity made on Vince's PC.
+# The project is uploaded in pieces to a draft release named "iOS project" (drafts are only visible to the owner).
+name: iOS build
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Fetch the Xcode project
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          id=$(gh api repos/${{ github.repository }}/releases --jq '[.[] | select(.draft and .name == "iOS project")][0].id')
+          mkdir parts
+          gh api "repos/${{ github.repository }}/releases/$id/assets?per_page=100" --paginate --jq '.[] | select(.name | startswith("CRASH-iOS-project.zip.part")) | "\(.id) \(.name)"' > list.txt
+          wc -l list.txt
+          while read aid name; do gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$aid" > "parts/$name"; done < list.txt
+          cat $(ls parts/* | sort) > project.zip
+          unzip -q project.zip -d proj
+          ls proj/iOS
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          cd proj/iOS
+          chmod +x *.sh || true
+          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/CRASH.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            | grep -E "error:|warning: .*deprecated|\*\* ARCHIVE" | grep -v deprecated | tail -60
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/CRASH.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa" && zip -qry CRASH-iOS.ipa Payload && ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CRASH-iOS
+          path: ${{ runner.temp }}/ipa/CRASH-iOS.ipa
+          retention-days: 30
