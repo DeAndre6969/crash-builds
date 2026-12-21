@@ -1,7 +1,10 @@
 # Builds the iPhone app (an unsigned .ipa, for SideStore / AltStore) from the Xcode project Unity made on Vince's PC.
 # The project is uploaded in pieces to a draft release named "iOS project" (drafts are only visible to the owner).
 name: iOS build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/ios-trigger.txt']
 permissions:
   contents: write
 jobs:
@@ -34,6 +37,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$RUNNER_TEMP/CRASH.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa" && zip -qry CRASH-iOS.ipa Payload && ls -la
+      - name: Put the .ipa on the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          id=$(gh api repos/${{ github.repository }}/releases --jq '[.[] | select(.draft and .name == "iOS project")][0].id')
+          old=$(gh api "repos/${{ github.repository }}/releases/$id/assets?per_page=100" --paginate --jq '.[] | select(.name == "CRASH-iOS.ipa") | .id')
+          [ -n "$old" ] && gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$old" || true
+          curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @"$RUNNER_TEMP/ipa/CRASH-iOS.ipa" \
+            "https://uploads.github.com/repos/${{ github.repository }}/releases/$id/assets?name=CRASH-iOS.ipa" | head -c 300
       - uses: actions/upload-artifact@v4
         with:
           name: CRASH-iOS
